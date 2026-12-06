@@ -1,6 +1,6 @@
 import React from "react";
 import { View, Text, StyleSheet, Pressable } from "react-native";
-import { Pause, Play, SkipForward, List, Tv, ArrowDownToDot, ArrowUpFromDot, Gauge } from "lucide-react-native";
+import { Pause, Play, SkipForward, List, ArrowDownToDot, ArrowUpFromDot, Gauge, ArrowLeftRight } from "lucide-react-native";
 import { ThemedText } from "@/components/ThemedText";
 import { MediaButton } from "@/components/MediaButton";
 
@@ -33,7 +33,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
     outroStartTime,
   } = usePlayerStore();
 
-  const { detail } = useDetailStore();
+  const { detail, searchResults } = useDetailStore();
   const resources = useSources();
 
   const videoTitle = detail?.title || "";
@@ -41,6 +41,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
   const currentEpisodeTitle = currentEpisode?.title;
   const currentSource = resources.find((r) => r.source === detail?.source);
   const currentSourceName = currentSource?.source_name;
+  // 可供切换的源数量（用于在切源按钮上显示角标）
+  const availableSourceCount = searchResults.length;
   const hasNextEpisode = currentEpisodeIndex < (episodes.length || 0) - 1;
 
   const formatTime = (milliseconds: number) => {
@@ -87,6 +89,16 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
         </ThemedText>
 
         <View style={styles.bottomControls}>
+          {/* 切源按钮放第一位：TV 端焦点默认在播放/暂停（第二个），
+              按一次「左」就能到这里。原来它在最右边第 7 个，
+              图标还是个电视，实际没人找得到切换源的入口。 */}
+          <MediaButton
+            onPress={() => setShowSourceModal(true)}
+            timeLabel={availableSourceCount > 1 ? `${availableSourceCount}` : undefined}
+          >
+            <ArrowLeftRight color="white" size={24} />
+          </MediaButton>
+
           <MediaButton onPress={setIntroEndTime} timeLabel={introEndTime ? formatTime(introEndTime) : undefined}>
             <ArrowDownToDot color="white" size={24} />
           </MediaButton>
@@ -113,10 +125,6 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
 
           <MediaButton onPress={() => setShowSpeedModal(true)} timeLabel={playbackRate !== 1.0 ? `${playbackRate}x` : undefined}>
             <Gauge color="white" size={24} />
-          </MediaButton>
-
-          <MediaButton onPress={() => setShowSourceModal(true)}>
-            <Tv color="white" size={24} />
           </MediaButton>
         </View>
       </View>

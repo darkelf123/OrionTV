@@ -42,7 +42,7 @@ interface DetailState {
     q: string,
     preferredSource?: string,
     id?: string,
-    options?: { notifyFasterSource?: boolean }
+    options?: { notifyFasterSource?: boolean; preferFastestOnLoad?: boolean }
   ) => Promise<void>;
   setDetail: (detail: SearchResultWithResolution) => Promise<void>;
   abort: () => void;
@@ -65,6 +65,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
 
   init: async (q, preferredSource, id, options) => {
     const notifyFasterSource = options?.notifyFasterSource ?? false;
+    const preferFastestOnLoad = options?.preferFastestOnLoad ?? false;
     const perfStart = performance.now();
     logger.info(`[PERF] DetailStore.init START - q: ${q}, preferredSource: ${preferredSource}, id: ${id}`);
     
@@ -346,7 +347,27 @@ const useDetailStore = create<DetailState>((set, get) => ({
           });
 
           await Promise.all(searchPromises);
-          
+
+          // 「首次加载选最快源」：
+          // 豆瓣等没有明确目标源的入口，搜完所有源并测速后选最快的那个开播。
+          // 这与「播放中不自动切源」不冲突 —— 此时还没开始播，选谁都不打断用户。
+          if (preferFastestOnLoad && !signal.aborted) {
+            const state = get();
+            const sorted = sortSourcesByQuality(state.searchResults);
+            const fastest = sorted[0];
+            if (fastest && (fastest.speedBytesPerSecond ?? 0) > 0) {
+              logger.info(
+                `[FASTEST_ON_LOAD] picked "${fastest.source}" (${fastest.source_name}) ` +
+                  `${fastest.resolution || ''} / ${fastest.loadSpeed || 'n/a'}`
+              );
+              await get().setDetail(fastest);
+            } else {
+              logger.info(
+                `[FASTEST_ON_LOAD] no measured source, keep default "${state.detail?.source ?? 'none'}"`
+              );
+            }
+          }
+
           // 检查是否找到任何结果
           if (totalResults === 0) {
             logger.error(`[ERROR] All sources returned 0 results for "${q}"`);

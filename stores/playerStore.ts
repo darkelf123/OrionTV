@@ -111,9 +111,19 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       const detailInitStart = performance.now();
       logger.info(`[PERF] DetailStore.init START - ${title}`);
       
+      // 豆瓣条目：source 是 "douban"、id 其实是标题，二者都不是真实的源/剧集 id。
+      // 对这类入口不指定偏好源，让 DetailStore 搜全部源后选最快的那个开播。
+      const isDouban = source === "douban";
+      const effectiveSource = isDouban ? undefined : source;
+      const effectiveId = isDouban ? undefined : id;
+
       // notifyFasterSource：后台搜完所有源并测速后，
       // 若发现明显更快的源只弹提示，不自动切换（切源会重新缓冲、打断观看）。
-      await useDetailStore.getState().init(title, source, id, { notifyFasterSource: true });
+      // preferFastestOnLoad：豆瓣这类无明确目标源的入口，首次加载就选最快的开播。
+      await useDetailStore.getState().init(title, effectiveSource, effectiveId, {
+        notifyFasterSource: true,
+        preferFastestOnLoad: isDouban,
+      });
       
       const detailInitEnd = performance.now();
       logger.info(`[PERF] DetailStore.init END - took ${(detailInitEnd - detailInitStart).toFixed(2)}ms`);
