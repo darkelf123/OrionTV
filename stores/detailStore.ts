@@ -6,6 +6,10 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { FavoriteManager } from "@/services/storage";
 import Logger from "@/utils/Logger";
 
+// playerStore 与本 store 互相依赖（playerStore 依赖 episodesSelectorBySource，
+// 这里需要通知播放页切源）。用 require 延迟取，避免模块初始化顺序问题。
+const getPlayerStore = () => require("@/stores/playerStore").default as typeof import("@/stores/playerStore").default;
+
 const logger = Logger.withTag('DetailStore');
 
 export type SearchResultWithResolution = SearchResult & {
@@ -37,7 +41,12 @@ interface DetailState {
   isFavorited: boolean;
   failedSources: Set<string>; // 记录失败的source列表
 
-  init: (q: string, preferredSource?: string, id?: string) => Promise<void>;
+  init: (
+    q: string,
+    preferredSource?: string,
+    id?: string,
+    options?: { autoSelectFastest?: boolean }
+  ) => Promise<void>;
   setDetail: (detail: SearchResultWithResolution) => Promise<void>;
   abort: () => void;
   toggleFavorite: () => Promise<void>;
@@ -57,7 +66,8 @@ const useDetailStore = create<DetailState>((set, get) => ({
   isFavorited: false,
   failedSources: new Set(),
 
-  init: async (q, preferredSource, id) => {
+  init: async (q, preferredSource, id, options) => {
+    const autoSelectFastest = options?.autoSelectFastest ?? false;
     const perfStart = performance.now();
     logger.info(`[PERF] DetailStore.init START - q: ${q}, preferredSource: ${preferredSource}, id: ${id}`);
     
@@ -240,15 +250,44 @@ const useDetailStore = create<DetailState>((set, get) => ({
         if (preferredResult.length > 0) {
           const searchAllStart = performance.now();
           logger.info(`[PERF] API searchVideos (background) START`);
-          
+
           try {
             const { results: allResults } = await api.searchVideos(q);
-            
+
             const searchAllEnd = performance.now();
             logger.info(`[PERF] API searchVideos (background) END - took ${(searchAllEnd - searchAllStart).toFixed(2)}ms, results: ${allResults.length}`);
-            
+
             if (signal.aborted) return;
             await processAndSetResults(allResults.filter(item => item.title === q), true);
+
+            // 所有源都测速完后，自动切到最快的源。
+            // 这是「点海报直接播最快源」的关键：先让当前源开播（不阻塞），
+            // 后台搜完其它源并测速，发现明显更快的再切换。
+            if (autoSelectFastest) {
+              const state = get();
+              const sorted = sortSourcesByQuality(state.searchResults);
+              const fastest = sorted[0];
+              const current = state.detail;
+              if (
+                fastest &&
+                current &&
+                fastest.source !== current.source &&
+                (fastest.speedBytesPerSecond ?? 0) > 0
+              ) {
+                // 只有当前源的测速数据也拿到了才比较，避免拿「没测速的源」当最快
+                const currentSpeed = current.speedBytesPerSecond ?? 0;
+                const threshold = Math.max(currentSpeed, fastest.speedBytesPerSecond ?? 0) * 0.2;
+                if ((fastest.speedBytesPerSecond ?? 0) - currentSpeed > threshold) {
+                  logger.info(
+                    `[AUTO_FASTEST] switching source "${current.source}" → "${fastest.source}" ` +
+                      `(${current.loadSpeed || 'n/a'} → ${fastest.loadSpeed || 'n/a'})`
+                  );
+                  await get().setDetail(fastest);
+                  // 通知播放页切换到新源
+                  getPlayerStore().getState().switchToFastestSource?.(fastest);
+                }
+              }
+            }
           } catch (backgroundError) {
             logger.warn(`[WARN] Background search failed, but preferred source already succeeded:`, backgroundError);
           }

@@ -1,15 +1,21 @@
 import React from "react";
 import { View, StyleSheet, Alert, Platform } from "react-native";
-import { ThemedText } from "../ThemedText";
-import { StyledButton } from "../StyledButton";
+import { ThemedText } from "@/components/ThemedText";
+import { StyledButton } from "@/components/StyledButton";
+import { SettingsSection } from "./SettingsSection";
 import useAuthStore from "@/stores/authStore";
 import Toast from "react-native-toast-message";
 
 /**
- * 账号设置区块：显示当前登录用户，并提供「退出登录」。
+ * 账号设置区块：显示当前登录状态，并提供「退出登录」。
  *
  * 之前退出登录只在首页角落有一个图标按钮，设置页里没有，
  * 导致会话失效时用户无法主动清掉坏 cookie，只能反复失败重登。
+ *
+ * UI 严格沿用原 app 的设置页风格：
+ * - SettingsSection 容器（borderWidth:1 / borderColor:#333 / borderRadius:12）
+ * - 标题 16px bold，副标题 12px #888 italic
+ * - 按钮用 StyledButton 的 ghost variant（不引入原 app 没有的红色按钮）
  */
 export function AccountSection() {
   const { isLoggedIn, logout } = useAuthStore();
@@ -35,7 +41,8 @@ export function AccountSection() {
       }
     };
 
-    if (Platform.OS === "web") {
+    // TV 端没有系统确认框，直接执行；手机端弹确认
+    if (Platform.OS === "web" || Platform.isTV) {
       await doLogout();
       return;
     }
@@ -47,78 +54,62 @@ export function AccountSection() {
   };
 
   return (
-    <View style={styles.sectionContainer}>
-      <ThemedText style={styles.sectionTitle}>账号</ThemedText>
-
-      <View style={styles.row}>
-        <ThemedText style={styles.label}>登录状态</ThemedText>
-        <ThemedText style={styles.value}>{isLoggedIn ? "已登录" : "未登录"}</ThemedText>
+    <SettingsSection>
+      <View style={styles.titleContainer}>
+        <ThemedText style={styles.sectionTitle}>账号</ThemedText>
+        <ThemedText style={styles.subtitle}>
+          {isLoggedIn ? "已登录" : "未登录"}
+        </ThemedText>
       </View>
 
-      <View style={styles.buttonContainer}>
-        <StyledButton
-          onPress={handleLogout}
-          disabled={loggingOut}
-          style={[styles.button, styles.logoutButton]}
-        >
-          <ThemedText style={styles.buttonText}>
-            {loggingOut ? "退出中..." : "退出登录"}
-          </ThemedText>
-        </StyledButton>
-      </View>
+      <StyledButton
+        onPress={handleLogout}
+        disabled={loggingOut}
+        variant="ghost"
+        style={[styles.button, loggingOut && styles.buttonDisabled]}
+      >
+        <ThemedText style={styles.buttonText}>
+          {loggingOut ? "退出中..." : "退出登录"}
+        </ThemedText>
+      </StyledButton>
 
       <ThemedText style={styles.hint}>
         退出后会清除本机保存的账号密码与登录状态，可重新登录其它账号。
       </ThemedText>
-    </View>
+    </SettingsSection>
   );
 }
 
 const styles = StyleSheet.create({
-  sectionContainer: {
-    marginHorizontal: 16,
-    marginVertical: 8,
-    padding: 16,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.05)",
+  titleContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 8,
   },
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: "600",
-    marginBottom: 12,
+    fontSize: 16,
+    fontWeight: "bold",
+    marginRight: 12,
   },
-  row: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
+  subtitle: {
+    fontSize: 12,
+    color: "#888",
+    fontStyle: "italic",
   },
-  label: {
-    fontSize: 15,
-    opacity: 0.7,
+  button: {
+    marginTop: 4,
+    marginBottom: 8,
   },
-  value: {
+  buttonDisabled: {
+    opacity: 0.5,
+  },
+  buttonText: {
     fontSize: 15,
     fontWeight: "500",
   },
-  buttonContainer: {
-    marginTop: 4,
-  },
-  button: {
-    paddingVertical: 12,
-  },
-  logoutButton: {
-    backgroundColor: "#c62828",
-  },
-  buttonText: {
-    color: "#fff",
-    fontSize: 15,
-    fontWeight: "600",
-    textAlign: "center",
-  },
   hint: {
     fontSize: 12,
-    opacity: 0.5,
-    marginTop: 10,
+    color: "#888",
+    fontStyle: "italic",
   },
 });

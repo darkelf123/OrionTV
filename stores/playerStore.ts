@@ -3,6 +3,8 @@ import Toast from "react-native-toast-message";
 import { AVPlaybackStatus, Video } from "expo-av";
 import { RefObject } from "react";
 import { PlayRecord, PlayRecordManager, PlayerSettingsManager } from "@/services/storage";
+import { SearchResult } from "@/services/api";
+import { resolveResumeEpisodeIndex } from "@/utils/resumeEpisode";
 import useDetailStore, { episodesSelectorBySource } from "./detailStore";
 import Logger from '@/utils/Logger';
 
@@ -57,6 +59,7 @@ interface PlayerState {
   _isRecordSaveThrottled: boolean;
   // Internal helper
   _savePlayRecord: (updates?: Partial<PlayRecord>, options?: { immediate?: boolean }) => void;
+  switchToFastestSource: (fastestSource: SearchResult) => Promise<void>;
   handleVideoError: (errorType: 'ssl' | 'network' | 'other', failedUrl: string) => Promise<void>;
 }
 
@@ -110,7 +113,9 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       const detailInitStart = performance.now();
       logger.info(`[PERF] DetailStore.init START - ${title}`);
       
-      await useDetailStore.getState().init(title, source, id);
+      // autoSelectFastest：后台搜完所有源并测速后，自动切到最快的。
+      // 先让指定源开播（不阻塞），发现有明显更快的再切换，保持播放进度。
+      await useDetailStore.getState().init(title, source, id, { autoSelectFastest: true });
       
       const detailInitEnd = performance.now();
       logger.info(`[PERF] DetailStore.init END - took ${(detailInitEnd - detailInitStart).toFixed(2)}ms`);
@@ -206,7 +211,21 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       
       const initialPositionFromRecord = playRecord?.play_time ? playRecord.play_time * 1000 : 0;
       const savedPlaybackRate = playerSettings?.playbackRate || 1.0;
-      
+
+      // 续播集数：
+      // - 显式传了 episodeIndex（从「最近播放」进）→ 用它
+      // - 否则有播放记录 → 按记录里的集数继续（记录是 1-based）
+      // - 都没有 → 第 1 集
+      const resolvedEpisodeIndex = resolveResumeEpisodeIndex({
+        episodeIndex,
+        recordIndex: playRecord?.index,
+        totalEpisodes: episodes.length,
+      });
+      logger.info(
+        `[PLAY_RESUME] episodeIndex=${episodeIndex}, recordIndex=${playRecord?.index ?? 'none'} ` +
+          `→ resolved=${resolvedEpisodeIndex} (total ${episodes.length})`
+      );
+
       const episodesMappingStart = performance.now();
       const mappedEpisodes = episodes.map((ep, index) => ({
         url: ep,
@@ -214,10 +233,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }));
       const episodesMappingEnd = performance.now();
       logger.info(`[PERF] Episodes mapping (${episodes.length} episodes) took ${(episodesMappingEnd - episodesMappingStart).toFixed(2)}ms`);
-      
+
       set({
         isLoading: false,
-        currentEpisodeIndex: episodeIndex,
+        currentEpisodeIndex: resolvedEpisodeIndex,
         initialPosition: position || initialPositionFromRecord,
         playbackRate: savedPlaybackRate,
         episodes: mappedEpisodes,
@@ -351,6 +370,23 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
 
   _savePlayRecord: (updates = {}, options = {}) => {
     const { immediate = false } = options;
+
+    const { detail } = useDetailStore.getState();
+    const { currentEpisodeIndex, episodes, status, introEndTime, outroStartTime } = get();
+
+    // 没有可保存的数据（详情未就绪 / 时长未就绪）时直接返回。
+    // 旧实现先把节流标记置位再判断能不能存，导致：
+    //   第一次状态更新时 durationMillis 还没就绪 → 保存被跳过，
+    //   但节流标记已经是 true → 之后 10 秒内的更新全被丢弃，
+    //   短时间观看的剧集播放记录根本没写进去。
+    if (!detail || !status?.isLoaded) {
+      logger.debug(
+        `[PLAY_RECORD] skip save - detail=${!!detail} isLoaded=${status?.isLoaded ?? false}`
+      );
+      return;
+    }
+
+    // 节流：仅在真正发生保存时才置位，且只拦截「非 immediate」的重复保存。
     if (!immediate) {
       if (get()._isRecordSaveThrottled) {
         return;
@@ -361,26 +397,26 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }, 10000); // 10 seconds
     }
 
-    const { detail } = useDetailStore.getState();
-    const { currentEpisodeIndex, episodes, status, introEndTime, outroStartTime } = get();
-    if (detail && status?.isLoaded) {
-      const existingRecord = {
-        introEndTime,
-        outroStartTime,
-      };
-      PlayRecordManager.save(detail.source, detail.id.toString(), {
-        title: detail.title,
-        cover: detail.poster || "",
-        index: currentEpisodeIndex + 1,
-        total_episodes: episodes.length,
-        play_time: Math.floor(status.positionMillis / 1000),
-        total_time: status.durationMillis ? Math.floor(status.durationMillis / 1000) : 0,
-        source_name: detail.source_name,
-        year: detail.year || "",
-        ...existingRecord,
-        ...updates,
-      });
-    }
+    const existingRecord = {
+      introEndTime,
+      outroStartTime,
+    };
+    PlayRecordManager.save(detail.source, detail.id.toString(), {
+      title: detail.title,
+      cover: detail.poster || "",
+      index: currentEpisodeIndex + 1,
+      total_episodes: episodes.length,
+      play_time: Math.floor(status.positionMillis / 1000),
+      total_time: status.durationMillis ? Math.floor(status.durationMillis / 1000) : 0,
+      source_name: detail.source_name,
+      year: detail.year || "",
+      ...existingRecord,
+      ...updates,
+    }).catch((error) => {
+      // 保存失败要放开节流，否则 10 秒内无法重试
+      logger.error("[PLAY_RECORD] save failed", error);
+      set({ _isRecordSaveThrottled: false });
+    });
   },
 
   handlePlaybackStatusUpdate: (newStatus) => {
@@ -467,6 +503,63 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       introEndTime: undefined,
       outroStartTime: undefined,
     });
+  },
+
+  /**
+   * 后台测速完成后，把播放切到更快的源，并保持当前播放进度。
+   *
+   * 与 handleVideoError 的区别：这是「主动优化」而不是「失败兜底」，
+   * 所以不标记原源失败，且保留当前进度。
+   */
+  switchToFastestSource: async (fastestSource: SearchResult) => {
+    const { currentEpisodeIndex, status } = get();
+    const currentDetail = useDetailStore.getState().detail;
+
+    if (!fastestSource || !currentDetail) return;
+    if (fastestSource.source === currentDetail.source) return;
+
+    const episodes = fastestSource.episodes || [];
+    if (episodes.length === 0) {
+      logger.warn("[AUTO_FASTEST] target source has no episodes, skip switching");
+      return;
+    }
+
+    // 目标源集数不足时不动，避免切到不完整的源丢集
+    const targetIndex = Math.min(currentEpisodeIndex, episodes.length - 1);
+    const positionMs = status?.isLoaded ? status.positionMillis : 0;
+
+    logger.info(
+      `[AUTO_FASTEST] switching "${currentDetail.source}" → "${fastestSource.source}", ` +
+        `episode ${targetIndex + 1}, keep position ${Math.floor(positionMs / 1000)}s`
+    );
+
+    try {
+      const mappedEpisodes = episodes.map((ep, index) => ({
+        url: ep,
+        title: `第 ${index + 1} 集`,
+      }));
+
+      // 切源前先把当前进度存到旧源记录里，避免丢进度
+      get()._savePlayRecord({}, { immediate: true });
+
+      await useDetailStore.getState().setDetail(fastestSource);
+
+      set({
+        episodes: mappedEpisodes,
+        currentEpisodeIndex: targetIndex,
+        // 保留进度，换源后从同一时间点继续
+        initialPosition: positionMs,
+        isLoading: false,
+      });
+
+      Toast.show({
+        type: "info",
+        text1: `已切换到更快的源`,
+        text2: fastestSource.source_name,
+      });
+    } catch (error) {
+      logger.error("[AUTO_FASTEST] switch failed, keep current source", error);
+    }
   },
 
   handleVideoError: async (errorType: 'ssl' | 'network' | 'other', failedUrl: string) => {
