@@ -67,10 +67,20 @@ const VideoCardTablet = forwardRef<View, VideoCardTabletProps>(
           pathname: "/play",
           params: { source, id, episodeIndex: episodeIndex - 1, title, position: playTime * 1000 },
         });
-      } else {
+      } else if (source === "douban") {
+        // 豆瓣只是推荐目录（id 是标题、不是真实剧集 id），
+        // 必须进详情页由它去搜真实的播放源，不能直接播。
         router.push({
           pathname: "/detail",
           params: { source, q: title },
+        });
+      } else {
+        // 真实源的新剧集：直接进播放页。
+        // 旧实现一律跳详情页，用户还得手动选源 + 点集数才能播；
+        // 现在由播放页自行查播放记录决定集数，并自动选择最快的源。
+        router.push({
+          pathname: "/play",
+          params: { source, id, title },
         });
       }
     };

@@ -137,7 +137,14 @@ const useHomeStore = create<HomeState>((set, get) => ({
 
   loadMoreData: async () => {
     const { selectedCategory, pageStart, loadingMore, hasMore } = get();
-    if (loadingMore || !hasMore) return;
+    // 「最近播放」是一次性全量数据（hasMore 恒为 false）。
+    // 旧实现用 `!hasMore` 直接 return，导致：
+    //   首次加载完成后 hasMore=false → 之后每次刷新都被这个守卫拦掉
+    //   → 首页从播放页返回后，最近播放列表永远是旧数据。
+    // 这里对 record 分类放行：它不走分页，每次都应重新拉取全量记录。
+    const isRecordCategory = selectedCategory.type === "record";
+    if (loadingMore) return;
+    if (!hasMore && !isRecordCategory) return;
 
     if (pageStart > 0) {
       set({ loadingMore: true });

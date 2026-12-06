@@ -147,7 +147,11 @@ export default function PlayScreen() {
     logger.info(`[PERF] PlayScreen useEffect END - took ${(perfEnd - perfStart).toFixed(2)}ms`);
 
     return () => {
-      logger.info(`[PERF] PlayScreen unmounting - calling reset()`);
+      logger.info("[PERF] PlayScreen unmounting - calling reset()");
+      // 离开播放页前强制保存一次播放记录。
+      // 旧实现只在状态更新时保存，而状态更新有 10 秒节流，
+      // 看一集不到 10 秒就退出的话，记录可能根本没落库。
+      usePlayerStore.getState()._savePlayRecord({}, { immediate: true });
       reset(); // Reset state when component unmounts
     };
   }, [episodeIndex, source, position, setVideoRef, reset, loadVideo, id, title]);
