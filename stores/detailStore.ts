@@ -1,14 +1,11 @@
 import { create } from "zustand";
+import Toast from "react-native-toast-message";
 import { SearchResult, api } from "@/services/api";
 import { getVideoQualityInfo } from "@/services/m3u8";
 import { sortSourcesByQuality } from "@/utils/sourceSorting";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { FavoriteManager } from "@/services/storage";
 import Logger from "@/utils/Logger";
-
-// playerStore 与本 store 互相依赖（playerStore 依赖 episodesSelectorBySource，
-// 这里需要通知播放页切源）。用 require 延迟取，避免模块初始化顺序问题。
-const getPlayerStore = () => require("@/stores/playerStore").default as typeof import("@/stores/playerStore").default;
 
 const logger = Logger.withTag('DetailStore');
 
@@ -45,7 +42,7 @@ interface DetailState {
     q: string,
     preferredSource?: string,
     id?: string,
-    options?: { autoSelectFastest?: boolean }
+    options?: { notifyFasterSource?: boolean }
   ) => Promise<void>;
   setDetail: (detail: SearchResultWithResolution) => Promise<void>;
   abort: () => void;
@@ -67,7 +64,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
   failedSources: new Set(),
 
   init: async (q, preferredSource, id, options) => {
-    const autoSelectFastest = options?.autoSelectFastest ?? false;
+    const notifyFasterSource = options?.notifyFasterSource ?? false;
     const perfStart = performance.now();
     logger.info(`[PERF] DetailStore.init START - q: ${q}, preferredSource: ${preferredSource}, id: ${id}`);
     
@@ -260,10 +257,12 @@ const useDetailStore = create<DetailState>((set, get) => ({
             if (signal.aborted) return;
             await processAndSetResults(allResults.filter(item => item.title === q), true);
 
-            // 所有源都测速完后，自动切到最快的源。
-            // 这是「点海报直接播最快源」的关键：先让当前源开播（不阻塞），
-            // 后台搜完其它源并测速，发现明显更快的再切换。
-            if (autoSelectFastest) {
+            // 所有源都测速完后，如果发现明显更快的源，只提示、不自动切换。
+            //
+            // 不自动切的原因：切源必然要重新缓冲、播放会顿一下，
+            // 而且在用户已看几分钟时打断比省几百毫秒更烦。
+            // 与网页端行为保持一致 —— 由用户自己决定要不要换。
+            if (notifyFasterSource) {
               const state = get();
               const sorted = sortSourcesByQuality(state.searchResults);
               const fastest = sorted[0];
@@ -274,17 +273,19 @@ const useDetailStore = create<DetailState>((set, get) => ({
                 fastest.source !== current.source &&
                 (fastest.speedBytesPerSecond ?? 0) > 0
               ) {
-                // 只有当前源的测速数据也拿到了才比较，避免拿「没测速的源」当最快
                 const currentSpeed = current.speedBytesPerSecond ?? 0;
                 const threshold = Math.max(currentSpeed, fastest.speedBytesPerSecond ?? 0) * 0.2;
                 if ((fastest.speedBytesPerSecond ?? 0) - currentSpeed > threshold) {
-                  logger.info(
-                    `[AUTO_FASTEST] switching source "${current.source}" → "${fastest.source}" ` +
-                      `(${current.loadSpeed || 'n/a'} → ${fastest.loadSpeed || 'n/a'})`
-                  );
-                  await get().setDetail(fastest);
-                  // 通知播放页切换到新源
-                  getPlayerStore().getState().switchToFastestSource?.(fastest);
+                  const message =
+                    `发现更快的源「${fastest.source_name}」` +
+                    `（${fastest.loadSpeed || '已测速'}），可在播放控制栏切换`;
+                  logger.info(`[FASTER_SOURCE_NOTICE] ${message}`);
+                  Toast.show({
+                    type: "info",
+                    text1: "发现更快的源",
+                    text2: `${fastest.source_name}（${fastest.loadSpeed || '已测速'}），可在播放控制栏切换`,
+                    visibilityTime: 6000,
+                  });
                 }
               }
             }
