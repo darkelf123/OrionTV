@@ -3,7 +3,6 @@ import Toast from "react-native-toast-message";
 import { AVPlaybackStatus, Video } from "expo-av";
 import { RefObject } from "react";
 import { PlayRecord, PlayRecordManager, PlayerSettingsManager } from "@/services/storage";
-import { SearchResult } from "@/services/api";
 import { resolveResumeEpisodeIndex } from "@/utils/resumeEpisode";
 import useDetailStore, { episodesSelectorBySource } from "./detailStore";
 import Logger from '@/utils/Logger';
@@ -59,7 +58,6 @@ interface PlayerState {
   _isRecordSaveThrottled: boolean;
   // Internal helper
   _savePlayRecord: (updates?: Partial<PlayRecord>, options?: { immediate?: boolean }) => void;
-  switchToFastestSource: (fastestSource: SearchResult) => Promise<void>;
   handleVideoError: (errorType: 'ssl' | 'network' | 'other', failedUrl: string) => Promise<void>;
 }
 
@@ -113,9 +111,9 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       const detailInitStart = performance.now();
       logger.info(`[PERF] DetailStore.init START - ${title}`);
       
-      // autoSelectFastest：后台搜完所有源并测速后，自动切到最快的。
-      // 先让指定源开播（不阻塞），发现有明显更快的再切换，保持播放进度。
-      await useDetailStore.getState().init(title, source, id, { autoSelectFastest: true });
+      // notifyFasterSource：后台搜完所有源并测速后，
+      // 若发现明显更快的源只弹提示，不自动切换（切源会重新缓冲、打断观看）。
+      await useDetailStore.getState().init(title, source, id, { notifyFasterSource: true });
       
       const detailInitEnd = performance.now();
       logger.info(`[PERF] DetailStore.init END - took ${(detailInitEnd - detailInitStart).toFixed(2)}ms`);
@@ -503,63 +501,6 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       introEndTime: undefined,
       outroStartTime: undefined,
     });
-  },
-
-  /**
-   * 后台测速完成后，把播放切到更快的源，并保持当前播放进度。
-   *
-   * 与 handleVideoError 的区别：这是「主动优化」而不是「失败兜底」，
-   * 所以不标记原源失败，且保留当前进度。
-   */
-  switchToFastestSource: async (fastestSource: SearchResult) => {
-    const { currentEpisodeIndex, status } = get();
-    const currentDetail = useDetailStore.getState().detail;
-
-    if (!fastestSource || !currentDetail) return;
-    if (fastestSource.source === currentDetail.source) return;
-
-    const episodes = fastestSource.episodes || [];
-    if (episodes.length === 0) {
-      logger.warn("[AUTO_FASTEST] target source has no episodes, skip switching");
-      return;
-    }
-
-    // 目标源集数不足时不动，避免切到不完整的源丢集
-    const targetIndex = Math.min(currentEpisodeIndex, episodes.length - 1);
-    const positionMs = status?.isLoaded ? status.positionMillis : 0;
-
-    logger.info(
-      `[AUTO_FASTEST] switching "${currentDetail.source}" → "${fastestSource.source}", ` +
-        `episode ${targetIndex + 1}, keep position ${Math.floor(positionMs / 1000)}s`
-    );
-
-    try {
-      const mappedEpisodes = episodes.map((ep, index) => ({
-        url: ep,
-        title: `第 ${index + 1} 集`,
-      }));
-
-      // 切源前先把当前进度存到旧源记录里，避免丢进度
-      get()._savePlayRecord({}, { immediate: true });
-
-      await useDetailStore.getState().setDetail(fastestSource);
-
-      set({
-        episodes: mappedEpisodes,
-        currentEpisodeIndex: targetIndex,
-        // 保留进度，换源后从同一时间点继续
-        initialPosition: positionMs,
-        isLoading: false,
-      });
-
-      Toast.show({
-        type: "info",
-        text1: `已切换到更快的源`,
-        text2: fastestSource.source_name,
-      });
-    } catch (error) {
-      logger.error("[AUTO_FASTEST] switch failed, keep current source", error);
-    }
   },
 
   handleVideoError: async (errorType: 'ssl' | 'network' | 'other', failedUrl: string) => {
