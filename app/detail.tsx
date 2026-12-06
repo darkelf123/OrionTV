@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo } from "react";
 import { View, Text, StyleSheet, Image, ScrollView, ActivityIndicator } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ThemedView } from "@/components/ThemedView";
@@ -6,6 +6,7 @@ import { ThemedText } from "@/components/ThemedText";
 import { StyledButton } from "@/components/StyledButton";
 import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import useDetailStore from "@/stores/detailStore";
+import { sortSourcesByQuality } from "@/utils/sourceSorting";
 import { FontAwesome } from "@expo/vector-icons";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
@@ -34,6 +35,12 @@ export default function DetailScreen() {
     toggleFavorite,
   } = useDetailStore();
 
+  // 源列表按「速度 → 清晰度 → 延迟」排序，最快的排最前
+  const sortedSources = useMemo(
+    () => sortSourcesByQuality(searchResults),
+    [searchResults]
+  );
+
   useEffect(() => {
     if (q) {
       init(q, source, id);
@@ -42,6 +49,16 @@ export default function DetailScreen() {
       abort();
     };
   }, [abort, init, q, source, id]);
+
+  // 所有源测速完成后，如果用户还没选源，自动选最快的那个
+  useEffect(() => {
+    if (!allSourcesLoaded || sortedSources.length === 0) return;
+    if (detail && sortedSources.some((s) => s.source === detail.source)) return;
+    const fastest = sortedSources[0];
+    if (fastest) {
+      setDetail(fastest);
+    }
+  }, [allSourcesLoaded, sortedSources, detail, setDetail]);
 
   const handlePlay = (episodeIndex: number) => {
     if (!detail) return;
@@ -145,7 +162,7 @@ export default function DetailScreen() {
               {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
             </View>
             <View style={dynamicStyles.sourceList}>
-              {searchResults.map((item, index) => {
+              {sortedSources.map((item, index) => {
                 const isSelected = detail?.source === item.source;
                 return (
                   <StyledButton
@@ -165,6 +182,11 @@ export default function DetailScreen() {
                     {item.resolution && (
                       <View style={[dynamicStyles.badge, { backgroundColor: "#666" }, isSelected && dynamicStyles.selectedBadge]}>
                         <Text style={dynamicStyles.badgeText}>{item.resolution}</Text>
+                      </View>
+                    )}
+                    {item.loadSpeed && (
+                      <View style={[dynamicStyles.badge, { backgroundColor: "#2e7d32" }, isSelected && dynamicStyles.selectedBadge]}>
+                        <Text style={dynamicStyles.badgeText}>{item.loadSpeed}</Text>
                       </View>
                     )}
                   </StyledButton>
@@ -227,7 +249,7 @@ export default function DetailScreen() {
                 {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
               </View>
               <View style={dynamicStyles.sourceList}>
-                {searchResults.map((item, index) => {
+                {sortedSources.map((item, index) => {
                   const isSelected = detail?.source === item.source;
                   return (
                     <StyledButton
@@ -248,6 +270,11 @@ export default function DetailScreen() {
                       {item.resolution && (
                         <View style={[dynamicStyles.badge, { backgroundColor: "#666" }, isSelected && dynamicStyles.selectedBadge]}>
                           <Text style={dynamicStyles.badgeText}>{item.resolution}</Text>
+                        </View>
+                      )}
+                      {item.loadSpeed && (
+                        <View style={[dynamicStyles.badge, { backgroundColor: "#2e7d32" }, isSelected && dynamicStyles.selectedBadge]}>
+                          <Text style={dynamicStyles.badgeText}>{item.loadSpeed}</Text>
                         </View>
                       )}
                     </StyledButton>

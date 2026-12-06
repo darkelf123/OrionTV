@@ -1,18 +1,34 @@
 import { create } from "zustand";
 import { SearchResult, api } from "@/services/api";
-import { getResolutionFromM3U8 } from "@/services/m3u8";
+import { getVideoQualityInfo } from "@/services/m3u8";
+import { sortSourcesByQuality } from "@/utils/sourceSorting";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { FavoriteManager } from "@/services/storage";
 import Logger from "@/utils/Logger";
 
 const logger = Logger.withTag('DetailStore');
 
-export type SearchResultWithResolution = SearchResult & { resolution?: string | null };
+export type SearchResultWithResolution = SearchResult & {
+  resolution?: string | null;
+  /** 实测下载速度（如 2.3MB/s）；测速失败为 null */
+  loadSpeed?: string | null;
+  /** 实测速度（字节/秒），用于排序 */
+  speedBytesPerSecond?: number;
+  /** 网络延迟（毫秒） */
+  pingTime?: number;
+};
 
 interface DetailState {
   q: string | null;
   searchResults: SearchResultWithResolution[];
-  sources: { source: string; source_name: string; resolution: string | null | undefined }[];
+  sources: {
+    source: string;
+    source_name: string;
+    resolution: string | null | undefined;
+    loadSpeed?: string | null;
+    speedBytesPerSecond?: number;
+    pingTime?: number;
+  }[];
   detail: SearchResultWithResolution | null;
   loading: boolean;
   error: string | null;
@@ -66,36 +82,17 @@ const useDetailStore = create<DetailState>((set, get) => ({
 
     const processAndSetResults = async (results: SearchResult[], merge = false) => {
       const resolutionStart = performance.now();
-      logger.info(`[PERF] Resolution detection START - processing ${results.length} sources`);
-      
-      const resultsWithResolution = await Promise.all(
-        results.map(async (searchResult) => {
-          let resolution;
-          const m3u8Start = performance.now();
-          try {
-            if (searchResult.episodes && searchResult.episodes.length > 0) {
-              resolution = await getResolutionFromM3U8(searchResult.episodes[0], signal);
-            }
-          } catch (e) {
-            if ((e as Error).name !== "AbortError") {
-              logger.info(`Failed to get resolution for ${searchResult.source_name}`, e);
-            }
-          }
-          const m3u8End = performance.now();
-          logger.info(`[PERF] M3U8 resolution for ${searchResult.source_name}: ${(m3u8End - m3u8Start).toFixed(2)}ms (${resolution || 'failed'})`);
-          return { ...searchResult, resolution };
-        })
-      );
-      
-      const resolutionEnd = performance.now();
-      logger.info(`[PERF] Resolution detection COMPLETE - took ${(resolutionEnd - resolutionStart).toFixed(2)}ms`);
+      logger.info(`[PERF] Quality detection START - processing ${results.length} sources`);
 
+      // 先把结果挂上去，不等测速 —— 测速最多要 4s/源，
+      // 阻塞在这里会让详情页首屏白等（与网页端「后台渐进」的做法一致）。
       if (signal.aborted) return;
-
       set((state) => {
         const existingSources = new Set(state.searchResults.map((r) => r.source));
-        const newResults = resultsWithResolution.filter((r) => !existingSources.has(r.source));
-        const finalResults = merge ? [...state.searchResults, ...newResults] : resultsWithResolution;
+        const newResults = results.filter((r) => !existingSources.has(r.source));
+        const finalResults: SearchResultWithResolution[] = merge
+          ? [...state.searchResults, ...newResults]
+          : (results as SearchResultWithResolution[]);
 
         return {
           searchResults: finalResults,
@@ -103,8 +100,71 @@ const useDetailStore = create<DetailState>((set, get) => ({
             source: r.source,
             source_name: r.source_name,
             resolution: r.resolution,
+            loadSpeed: r.loadSpeed,
+            speedBytesPerSecond: r.speedBytesPerSecond,
+            pingTime: r.pingTime,
           })),
           detail: state.detail ?? finalResults[0] ?? null,
+        };
+      });
+
+      // 后台测速，测完把清晰度/速度回填到对应源上
+      const resultsWithResolution = await Promise.all(
+        results.map(async (searchResult) => {
+          let resolution;
+          let loadSpeed: string | null = null;
+          let speedBytesPerSecond = 0;
+          let pingTime = 0;
+          const m3u8Start = performance.now();
+          try {
+            if (searchResult.episodes && searchResult.episodes.length > 0) {
+              const qualityInfo = await getVideoQualityInfo(searchResult.episodes[0], signal);
+              resolution = qualityInfo.resolution;
+              loadSpeed = qualityInfo.loadSpeed;
+              speedBytesPerSecond = qualityInfo.speedBytesPerSecond;
+              pingTime = qualityInfo.pingTime;
+            }
+          } catch (e) {
+            if ((e as Error).name !== "AbortError") {
+              logger.info(`Failed to get quality info for ${searchResult.source_name}`, e);
+            }
+          }
+          const m3u8End = performance.now();
+          logger.info(`[PERF] Quality for ${searchResult.source_name}: ${(m3u8End - m3u8Start).toFixed(0)}ms (${resolution || 'failed'} / ${loadSpeed || 'n/a'})`);
+          return { source: searchResult.source, resolution, loadSpeed, speedBytesPerSecond, pingTime };
+        })
+      );
+
+      const resolutionEnd = performance.now();
+      logger.info(`[PERF] Quality detection COMPLETE - took ${(resolutionEnd - resolutionStart).toFixed(0)}ms`);
+
+      if (signal.aborted) return;
+
+      // 回填测速结果
+      const qualityMap = new Map(resultsWithResolution.map((r) => [r.source, r]));
+      set((state) => {
+        const merged = state.searchResults.map((item) => {
+          const quality = qualityMap.get(item.source);
+          if (!quality) return item;
+          return {
+            ...item,
+            resolution: quality.resolution ?? item.resolution,
+            loadSpeed: quality.loadSpeed,
+            speedBytesPerSecond: quality.speedBytesPerSecond,
+            pingTime: quality.pingTime,
+          };
+        });
+
+        return {
+          searchResults: merged,
+          sources: merged.map((r) => ({
+            source: r.source,
+            source_name: r.source_name,
+            resolution: r.resolution,
+            loadSpeed: r.loadSpeed,
+            speedBytesPerSecond: r.speedBytesPerSecond,
+            pingTime: r.pingTime,
+          })),
         };
       });
     };
@@ -379,26 +439,14 @@ const useDetailStore = create<DetailState>((set, get) => ({
       return null;
     }
     
-    // 优先选择有高分辨率的source
-    const sortedSources = availableSources.sort((a, b) => {
-      const aResolution = a.resolution || '';
-      const bResolution = b.resolution || '';
-      
-      // 优先级: 1080p > 720p > 其他 > 无分辨率
-      const resolutionPriority = (res: string) => {
-        if (res.includes('1080')) return 4;
-        if (res.includes('720')) return 3;
-        if (res.includes('480')) return 2;
-        if (res.includes('360')) return 1;
-        return 0;
-      };
-      
-      return resolutionPriority(bResolution) - resolutionPriority(aResolution);
-    });
-    
+    // 优先选择「速度快 + 清晰度高 + 延迟低」的源
+    // 与网页端 preferBestSource 对齐：网页端按 速度 > 质量 > 延迟 排序，
+    // 这里保持一致，让电视端和网页端挑到同一个源。
+    const sortedSources = sortSourcesByQuality(availableSources);
+
     const selectedSource = sortedSources[0];
-    logger.info(`[SOURCE_SELECTION] Selected fallback source: ${selectedSource.source} (${selectedSource.source_name}) with resolution: ${selectedSource.resolution || 'unknown'}`);
-    
+    logger.info(`[SOURCE_SELECTION] Selected fallback source: ${selectedSource.source} (${selectedSource.source_name}) - ${selectedSource.resolution || 'unknown'} / ${selectedSource.loadSpeed || 'n/a'} / ping ${selectedSource.pingTime ?? 0}ms`);
+
     return selectedSource;
   },
 }));
