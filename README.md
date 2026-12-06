@@ -1,106 +1,144 @@
-# OrionTV 📺
+# OrionTV — 个人定制版 📺
 
-一个基于 React Native TVOS 和 Expo 构建的播放器，旨在提供流畅的视频观看体验。
+> [OrionTV](https://github.com/orion-lib/OrionTV) 的个人 fork。
+> 上游是一个扎实的 TV 播放器；这个 fork 在此基础上修掉了几个实际使用中才会
+> 暴露的问题，并补上了我自己在用时希望有的功能。
 
-## ✨ 功能特性
+**上游**：`v1.3.14` · **本 fork**：`v1.4.5` · 改动规模：25 文件 +1277 / -215
 
-- **框架跨平台支持**: 同时支持构建 Apple TV 和 Android TV。
-- **现代化前端**: 使用 Expo、React Native TVOS 和 TypeScript 构建，性能卓越。
-- **Expo Router**: 基于文件系统的路由，使导航逻辑清晰简单。
-- **TV 优化的 UI**: 专为电视遥控器交互设计的用户界面。
+📖 **详细改动说明** → [`docs/FORK_NOTES.md`](docs/FORK_NOTES.md)
+📄 **上游原始 README** → [`docs/UPSTREAM_README.md`](docs/UPSTREAM_README.md)
 
-## 🛠️ 技术栈
+---
 
-- **前端**:
-  - [React Native TVOS](https://github.com/react-native-tvos/react-native-tvos)
-  - [Expo](https://expo.dev/) (~51.0)
-  - [Expo Router](https://docs.expo.dev/router/introduction/)
-  - [Expo AV](https://docs.expo.dev/versions/latest/sdk/av/)
-  - TypeScript
+## 做了什么
 
-## 📂 项目结构
+一句话：**把"能播"变成"好用"** —— 播放源按真实速度排序、点海报直接开播、
+自动续播、切源入口触手可及、选集不再空白。
 
-本项目采用类似 monorepo 的结构：
+### 特性一览
+
+| # | 特性 | 说明 |
+|---|---|---|
+| 1 | **真实测速的源排序** | 实测每个源的下载速度，按「速度 → 清晰度 → 延迟」排序，不再只信分辨率标签 |
+| 2 | **点海报直接开播** | 一键进入播放页，自动选源 + 自动续播，无需手动选源选集 |
+| 3 | **播放记录续播** | 自动定位到上次那一集、那个进度点继续看 |
+| 4 | **一键切源** | 控制栏首位 + 遥控器菜单键直达；源列表带实测速度标注 |
+| 5 | **只提示不打断** | 发现更快的源时提示，由用户决定是否切换（与网页端一致） |
+| 6 | **选集不再空白** | 修复 TV 上选集菜单空白、无法切换集数的问题 |
+| 7 | **设置页退出登录** | 补上缺失的退出入口，并彻底清理本地身份 |
+| 8 | **断开重登死循环** | 会话连续失败达阈值后熔断，不再反复弹登录框 |
+| 9 | **豆瓣推荐直接播** | 与搜索结果完全同一套操作逻辑 |
+| 10 | **失败可退出** | 搜不到源时给出原因和返回入口，不再无限转圈 |
+
+---
+
+## 关键改动
+
+### 源测速，而不是看标签
+
+上游只按分辨率标签排序源，但**实际体验的决定因素是带宽** —— 一个标着
+1080p 却只有 300KB/s 的源，远不如 720p 但有 3MB/s 的源。
+
+新增 `services/m3u8.ts` 的 `getVideoQualityInfo()`，用 `fetch` 读流采样下载速度
+（单源最多 512KB，硬超时 4s），配合 `utils/sourceSorting.ts` 的共享排序规则
+（速度差 <20% 时才比清晰度，避免"清晰但慢 10 倍"的倒挂）。
+
+详情页和播放中的源选择器**共用同一份排序**，不会出现两处不一致。
+
+### 点海报直接开播 + 自动续播
 
 ```
-.
-├── app/              # Expo Router 路由和页面
-├── assets/           # 静态资源 (字体, 图片, TV 图标)
-├── components/       # React 组件
-├── constants/        # 应用常量 (颜色, 样式)
-├── hooks/            # 自定义 Hooks
-├── services/         # 服务层 (API, 存储)
-├── package.json      # 前端依赖和脚本
-└── ...
+上游：海报 → 详情页 → 手动选源 → 点集数 → 播放
+本 fork：海报 → 播放页 → 自动选源 + 按记录续播
 ```
 
-## 🚀 快速开始
+`utils/resumeEpisode.ts` 把续播规则收在一处：显式集数 > 播放记录里的集数 >
+第一集，结果统一夹在总集数内。
 
-### 环境准备
+### 切源入口变得可达
 
-请确保您的开发环境中已安装以下软件：
+上游的切源按钮在控制栏**最右边第 7 个**，图标还是个电视图标，TV 端焦点在
+播放/暂停上，要按 5 次右键才够得到；而且控制栏一显示，遥控器按键全被吞掉。
 
-- [Node.js](https://nodejs.org/) (LTS 版本)
-- [Yarn](https://yarnpkg.com/)
-- [Expo CLI](https://docs.expo.dev/get-started/installation/)
-- [Xcode](https://developer.apple.com/xcode/) (用于 Apple TV 开发)
-- [Android Studio](https://developer.android.com/studio) (用于 Android TV 开发)
+现在：切源按钮**移到首位**（双向箭头图标 + 可选源数量角标），
+**遥控器菜单键直达**源选择弹窗，弹窗按测速速度排序并标注每源速度。
 
-### 项目启动
+### 修掉的几个真实缺陷
 
-接下来，在项目根目录运行前端应用：
+| 缺陷 | 根因 |
+|---|---|
+| 「最近播放」永不刷新 | `loadMoreData` 的 `!hasMore` 守卫把刷新永久拦死（该分类本就是一次性全量） |
+| 播放记录写不进去 | 节流标记在保存**之前**置位，首次因时长未就绪而跳过后，接下来 10 秒全被丢弃 |
+| 选集菜单空白 | `useState` 初始值依赖异步状态：挂载时 `currentEpisodeIndex` 还是 -1，分组算成 -1 → `slice(-30, 0)` → 空数组 |
+| 退出后仍无法登录 | 退出失败时本地状态不变；401 自动恢复无限重试 |
+| 搜不到源时死机 | `if (!detail) return <Loading/>` —— 无结果时无限转圈，没有退出入口 |
 
-```sh
+每个修复都配了**直接回归的单元测试**。
 
-# 安装依赖
-yarn
+---
 
-# [首次运行或依赖更新后] 生成原生项目文件
-# 这会根据 app.json 中的配置修改原生代码以支持 TV
-yarn prebuild-tv
+## 与上游的文件差异
 
-# 运行在 Apple TV 模拟器或真机上
-yarn ios-tv
-
-# 运行在 Android TV 模拟器或真机上
-yarn android-tv
+```
+app/
+└── play.tsx                          失败兜底 UI、卸载强制存记录
+components/
+├── AccountSection.tsx         🆕    设置页账号区块（退出登录）
+├── EpisodeSelectionModal.tsx        选集分组边界修复 + 空态提示
+├── PlayerControls.tsx               控制栏：切源按钮前置 + 角标
+├── SourceSelectionModal.tsx         源选择：按速度排序 + 速度标注
+└── VideoCard.{tv,mobile,tablet}.tsx  卡片点击直达播放页
+hooks/
+└── useTVRemoteHandler.ts             遥控器菜单键直达源选择
+services/
+├── api.ts                           401 会话恢复：失败计数 + 熔断
+└── m3u8.ts                    🆕    源测速（带宽采样 + 超时保护）
+stores/
+├── authStore.ts                     logout 强制清本地身份
+├── detailStore.ts                   测速排序、最快源提示、豆瓣选最快
+├── homeStore.ts                     最近播放刷新守卫修复
+└── playerStore.ts                   续播解析、豆瓣分支、记录保存时序
+utils/
+├── episodeGrouping.ts         🆕    选集分组边界处理
+├── resumeEpisode.ts           🆕    续播集数解析
+└── sourceSorting.ts           🆕    源排序规则（详情页与播放中共用）
 ```
 
-## 使用
+---
 
-- 1.2.x 以上版本需配合 [MoonTV](https://github.com/senshinya/MoonTV) 使用。
+## 构建
 
+仓库自带 Android TV 构建工作流，**无需本地安装 Android SDK**：
+在 Actions 里手动触发 `Build TV APK`，产物自动发布为 `v<version>` Release。
 
-## 📜 主要脚本
+工作流使用 RN/Expo 模板自带的 debug key 签名，产物可直接覆盖安装官方版本。
 
-- `yarn start`: 在手机模式下启动 Metro Bundler。
-- `yarn start-tv`: 在 TV 模式下启动 Metro Bundler。
-- `yarn ios-tv`: 在 Apple TV 上构建并运行应用。
-- `yarn android-tv`: 在 Android TV 上构建并运行应用。
-- `yarn prebuild-tv`: 为 TV 构建生成原生项目文件。
-- `yarn lint`: 检查代码风格
+### 本地开发
 
-## 📝 License
+```bash
+yarn install
+yarn start        # Expo TV 模式
+yarn typecheck    # 类型检查
+yarn lint         # ESLint
+yarn test-ci      # Jest
+```
 
-本项目采用 MIT 许可证。
+---
 
-## ⚠️ 免责声明
+## 技术栈
 
-OrionTV 仅作为视频搜索工具，不存储、上传或分发任何视频内容。所有视频均来自第三方 API 接口提供的搜索结果。如有侵权内容，请联系相应的内容提供方。
+- [React Native TVOS](https://github.com/react-native-tvos/react-native-tvos) 0.74
+- [Expo](https://expo.dev/) SDK 51 · [Expo Router](https://docs.expo.dev/router/introduction/) · [Expo AV](https://docs.expo.dev/versions/latest/sdk/av/)
+- [Zustand](https://github.com/pmndrs/zustand) · TypeScript
 
-本项目开发者不对使用本项目产生的任何后果负责。使用本项目时，您必须遵守当地的法律法规。
+---
 
-## 🌟 Star History
+## 致谢
 
-[![Star History Chart](https://api.star-history.com/svg?repos=zimplexing/OrionTV&type=Date)](https://www.star-history.com/#zimplexing/OrionTV&Date)
+- 上游作者 [orion-lib](https://github.com/orion-lib) 及所有贡献者 —— 本 fork 建立在他们的工作之上
+- [lucide](https://lucide.dev/) 图标库 · React Native TVOS 社区
 
-## 🙏 致谢
+## 许可
 
-本项目受到以下开源项目的启发：
-
-- [MoonTV](https://github.com/senshinya/MoonTV) - 一个基于 Next.js 的视频聚合应用
-- [LibreTV](https://github.com/LibreSpark/LibreTV) - 一个开源的视频流媒体应用
-
-感谢以下项目提供 API Key 的赞助
-
-- [gpt-load](https://github.com/tbphp/gpt-load) - 一个高性能的 OpenAI 格式 API 多密钥轮询代理服务器，支持负载均衡，使用 Go 语言开发
+遵循上游项目的许可协议。本 fork 的改动同样开源，欢迎参考与二次开发。
