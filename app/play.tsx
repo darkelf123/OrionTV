@@ -11,6 +11,8 @@ import { SpeedSelectionModal } from "@/components/SpeedSelectionModal";
 import { SeekingBar } from "@/components/SeekingBar";
 // import { NextEpisodeOverlay } from "@/components/NextEpisodeOverlay";
 import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
+import { ThemedText } from "@/components/ThemedText";
+import { StyledButton } from "@/components/StyledButton";
 import useDetailStore from "@/stores/detailStore";
 import { useTVRemoteHandler } from "@/hooks/useTVRemoteHandler";
 import Toast from "react-native-toast-message";
@@ -66,6 +68,25 @@ const createResponsiveStyles = (deviceType: string) => {
       alignItems: "center",
       zIndex: 10,
     },
+    errorContainer: {
+      justifyContent: "center",
+      alignItems: "center",
+      padding: 40,
+    },
+    errorTitle: {
+      fontSize: 20,
+      fontWeight: "bold",
+      marginBottom: 12,
+    },
+    errorMessage: {
+      fontSize: 14,
+      color: "#aaa",
+      textAlign: "center",
+      marginBottom: 24,
+    },
+    errorButton: {
+      paddingHorizontal: 32,
+    },
   });
 };
 
@@ -93,7 +114,7 @@ export default function PlayScreen() {
   const episodeIndex = parseInt(episodeIndexStr || "0", 10);
   const position = positionStr ? parseInt(positionStr, 10) : undefined;
 
-  const { detail } = useDetailStore();
+  const { detail, error: detailError, loading: detailLoading } = useDetailStore();
   const source = sourceStr || detail?.source;
   const id = videoId || detail?.id.toString();
   const title = videoTitle || detail?.title;
@@ -214,6 +235,25 @@ export default function PlayScreen() {
   }, [isLoading]);
 
   if (!detail) {
+    // 加载已结束却没有 detail：一定出问题了（搜不到源 / 全部源失败）。
+    // 必须给明确提示 + 返回，否则豆瓣入口搜不到时看起来像死机。
+    if (!detailLoading) {
+      return (
+        <ThemedView style={[dynamicStyles.container, dynamicStyles.errorContainer]}>
+          <ThemedText style={dynamicStyles.errorTitle}>无法播放</ThemedText>
+          <ThemedText style={dynamicStyles.errorMessage}>
+            {detailError || "未找到可播放的源，请换个关键词或稍后重试"}
+          </ThemedText>
+          <StyledButton
+            onPress={() => router.back()}
+            variant="ghost"
+            style={dynamicStyles.errorButton}
+          >
+            <ThemedText>返回</ThemedText>
+          </StyledButton>
+        </ThemedView>
+      );
+    }
     return <VideoLoadingAnimation showProgressBar />;
   }
 
