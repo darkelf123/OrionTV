@@ -12,7 +12,14 @@ const CONTROLS_TIMEOUT = 5000;
  * @returns onScreenPress - 一个函数，用于处理屏幕点击事件，以显示控件并重置定时器。
  */
 export const useTVRemoteHandler = () => {
-  const { showControls, setShowControls, showEpisodeModal, togglePlayPause, seek } = usePlayerStore();
+  const {
+    showControls,
+    setShowControls,
+    showEpisodeModal,
+    setShowSourceModal,
+    togglePlayPause,
+    seek,
+  } = usePlayerStore();
 
   const controlsTimer = useRef<NodeJS.Timeout | null>(null);
   const fastForwardIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -75,6 +82,15 @@ export const useTVRemoteHandler = () => {
 
       resetTimer();
 
+      // 「菜单键」直达源选择：遥控器上的菜单键（三条横线）任何时候都能唤出源列表。
+      // 原来切源只能靠控制栏里第 7 个按钮（图标还是个电视），
+      // 要按好几次右键才聚焦得到，实际上没人能找到。
+      if (event.eventType === "menu") {
+        setShowSourceModal(true);
+        setShowControls(true);
+        return;
+      }
+
       if (showControls) {
         // 如果控制条已显示，则不处理后台的快进/快退等操作
         // 避免与控制条上的按钮焦点冲突
@@ -112,7 +128,7 @@ export const useTVRemoteHandler = () => {
           break;
       }
     },
-    [showControls, showEpisodeModal, setShowControls, resetTimer, togglePlayPause, seek]
+    [showControls, showEpisodeModal, setShowControls, setShowSourceModal, resetTimer, togglePlayPause, seek]
   );
 
   useTVEventHandler(handleTVEvent);
