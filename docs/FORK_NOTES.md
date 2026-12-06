@@ -397,3 +397,42 @@ it("treats the initial -1 index as group 0 instead of -1", () => {
 | `7d733a5` | 记录/续播/直达播放 |
 | `257bbd2` | 退出登录 + 重登熔断 |
 | `7007f01` | 源测速与排序 |
+
+
+---
+
+## 附：配套的服务端
+
+本客户端面向 **[MoonTV](https://github.com/stardm0/MoonTV)** 一类的影视聚合服务端。
+我自己的服务端 fork：**[darkelf123/MoonTV](https://github.com/darkelf123/MoonTV)**
+
+服务端侧做了搜索超时、配置缓存与渐进式播放的优化，改动说明见
+[其 `docs/FORK_NOTES.md`](https://github.com/darkelf123/MoonTV/blob/main/fork-docs/FORK_NOTES.md)。
+
+### 两边的分工
+
+| | MoonTV（服务端 / 网页端） | OrionTV（本客户端） |
+|---|---|---|
+| 角色 | 服务端 + 网页端 | Android TV / Apple TV 客户端 |
+| 源排序 | 网页端实测速度并排序 | 客户端实测速度并排序 |
+| 排序口径 | `速度 → 清晰度 → 延迟` | **同一套** |
+| 播放记录 | Redis 按用户名存储 | 读写同一套 `/api/playrecords`，多端同步 |
+| 历史 / 收藏 | 按用户名隔离 | 与网页端一致 |
+
+### 客户端实际使用的服务端端点
+
+| 端点 | 用途 |
+|---|---|
+| `/api/search` | 搜索 |
+| `/api/search/one` | 单源精确搜索 |
+| `/api/search/resources` | 可用源列表 |
+| `/api/detail` | 剧集详情 |
+| `/api/douban` | 豆瓣分类 |
+| `/api/playrecords` | 播放记录（多端同步） |
+| `/api/searchhistory` | 搜索历史 |
+| `/api/favorites` | 收藏 |
+| `/api/login` | 登录 |
+| `/api/server-config` | 服务端配置 |
+
+以上都是标准端点，**不依赖**服务端 fork 新增的 `/api/play-target` ——
+那个端点服务于网页端的渐进式播放，客户端侧用自己的测速与源选择实现。

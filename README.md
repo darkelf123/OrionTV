@@ -11,6 +11,30 @@
 
 ---
 
+## 配套的服务端
+
+这个客户端面向 **[MoonTV](https://github.com/stardm0/MoonTV)** 一类的影视聚合
+服务端 —— 我自己的 fork 在这里：**[darkelf123/MoonTV](https://github.com/darkelf123/MoonTV)**
+
+> 服务端提供了搜索、详情、豆瓣分类、播放记录、收藏等标准 API，
+> 本客户端直接对接这些端点；服务端的搜索超时与配置缓存优化同样作用于
+> 电视端的搜索请求。
+
+**两边的分工**：
+
+| | MoonTV（服务端 / 网页端） | OrionTV（本客户端） |
+|---|---|---|
+| 角色 | 服务端 + 网页端 | Android TV / Apple TV 客户端 |
+| 源排序 | 网页端实测速度并排序 | 客户端实测速度并排序 |
+| 排序口径 | `速度 → 清晰度 → 延迟` | **同一套** |
+| 播放记录 | Redis 按用户名存储 | 读写同一套 `/api/playrecords`，多端同步 |
+| 历史 / 收藏 | 按用户名隔离 | 与网页端一致 |
+
+服务端侧的改动说明见
+[darkelf123/MoonTV 的 `docs/FORK_NOTES.md`](https://github.com/darkelf123/MoonTV/blob/main/fork-docs/FORK_NOTES.md)。
+
+---
+
 ## 做了什么
 
 一句话：**把"能播"变成"好用"** —— 播放源按真实速度排序、点海报直接开播、
