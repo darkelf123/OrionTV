@@ -120,11 +120,19 @@ const useAuthStore = create<AuthState>((set, get) => ({
     return restorePromise;
   },
   logout: async () => {
+    // 退出必须无条件成功：即使服务器调用失败，也要把本地会话清干净。
+    // 旧实现只在 catch 里打日志、状态不变，用户看到的就是
+    // 「提示不能登录 → 退出不掉 → 再登录还是失败」的死循环。
     try {
       await api.logout();
-      set({ isLoggedIn: false, isLoginModalVisible: true });
     } catch (error) {
       logger.error("Failed to logout:", error);
+    } finally {
+      // 清本地 cookie 与保存的凭据，避免自动重登反复拿旧凭据尝试
+      await AsyncStorage.removeItem("authCookies");
+      await LoginCredentialsManager.clear();
+      set({ isLoggedIn: false, isLoginModalVisible: true });
+      logger.info("Logged out, local session cleared.");
     }
   },
 }));
