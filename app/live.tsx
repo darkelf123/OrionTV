@@ -26,6 +26,7 @@ export default function LiveScreen() {
 
   const [currentChannelIndex, setCurrentChannelIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isChannelListVisible, setIsChannelListVisible] = useState(false);
   const [channelTitle, setChannelTitle] = useState<string | null>(null);
   const titleTimer = useRef<NodeJS.Timeout | null>(null);
@@ -34,9 +35,25 @@ export default function LiveScreen() {
 
   useEffect(() => {
     const loadChannels = async () => {
-      if (!m3uUrl) return;
+      if (!m3uUrl) {
+        setChannels([]);
+        setLoadError('还没有配置直播源地址，请到「设置 → 直播源地址」填写');
+        return;
+      }
       setIsLoading(true);
-      const parsedChannels = await fetchAndParseM3u(m3uUrl);
+      setLoadError(null);
+      let parsedChannels: Channel[] = [];
+      try {
+        parsedChannels = await fetchAndParseM3u(m3uUrl);
+      } catch (error) {
+        // 以前这里静默吞掉错误 → 电视上只显示「按向下键选择频道」，看不出为什么失败
+        setChannels([]);
+        setGroupedChannels({});
+        setChannelGroups([]);
+        setLoadError(error instanceof Error ? error.message : String(error));
+        setIsLoading(false);
+        return;
+      }
       setChannels(parsedChannels);
 
       const groups: Record<string, Channel[]> = parsedChannels.reduce((acc, channel) => {
@@ -107,11 +124,28 @@ export default function LiveScreen() {
 
   const renderLiveContent = () => (
     <>
-      <LivePlayer 
-        streamUrl={selectedChannelUrl} 
-        channelTitle={channelTitle} 
-        onPlaybackStatusUpdate={() => {}} 
-      />
+      {channels.length === 0 ? (
+        <View style={dynamicStyles.emptyContainer}>
+          {isLoading ? (
+            <>
+              <ActivityIndicator size="large" color="#fff" />
+              <Text style={dynamicStyles.emptyText}>正在加载直播源…</Text>
+            </>
+          ) : (
+            <>
+              <Text style={dynamicStyles.emptyTitle}>直播源加载失败</Text>
+              <Text style={dynamicStyles.emptyText}>{loadError || '未知原因'}</Text>
+              <Text style={dynamicStyles.emptyHint}>按遥控器返回键 → 设置 → 直播源地址</Text>
+            </>
+          )}
+        </View>
+      ) : (
+        <LivePlayer 
+          streamUrl={selectedChannelUrl} 
+          channelTitle={channelTitle} 
+          onPlaybackStatusUpdate={() => {}} 
+        />
+      )}
       <Modal
         animationType="slide"
         transparent={true}
@@ -191,6 +225,31 @@ const createResponsiveStyles = (deviceType: string, spacing: number) => {
   return StyleSheet.create({
     container: {
       flex: 1,
+    },
+    // 清单加载失败时的提示页（以前这里只有一句「按向下键选择频道」，看不出失败原因）
+    emptyContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: '#000',
+      paddingHorizontal: spacing * 2,
+    },
+    emptyTitle: {
+      color: '#fff',
+      fontSize: isMobile ? 18 : 20,
+      fontWeight: 'bold',
+      marginBottom: spacing / 2,
+    },
+    emptyText: {
+      color: '#c7c7cc',
+      fontSize: isMobile ? 14 : 15,
+      textAlign: 'center',
+      marginTop: spacing / 4,
+    },
+    emptyHint: {
+      color: '#8e8e93',
+      fontSize: isMobile ? 12 : 13,
+      marginTop: spacing,
     },
     modalContainer: {
       flex: 1,
